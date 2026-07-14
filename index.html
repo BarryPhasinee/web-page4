@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบรายงานสภาพอากาศและ PM2.5</title>
+    <style>
+        :root {
+            --primary: #0284c7; /* Sky Blue */
+            --primary-light: #e0f2fe;
+            --primary-dark: #0369a1;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+            --bg-sky: linear-gradient(180deg, #bae6fd 0%, #f0f9ff 100%); /* ไล่เฉดท้องฟ้าสดใส */
+            --card-bg: rgba(255, 255, 255, 0.85);
+            --text: #0f172a;
+            --text-muted: #64748b;
+            --border: rgba(226, 232, 240, 0.8);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif, 'Helvetica Neue', Arial, sans-serif;
+        }
+
+        body {
+            background: var(--bg-sky);
+            color: var(--text);
+            line-height: 1.6;
+            padding: 20px;
+            display: flex;
+            justify-content: center;
+            min-height: 100vh;
+            align-items: center;
+            position: relative;
+            overflow-x: hidden; /* ป้องกันแถบสกรอลด้านข้างเวลาก้อนเมฆลอยออกนอกจอ */
+        }
+
+        /* --- เอฟเฟกต์ก้อนเมฆลอยหลังเว็บบอร์ด (Background Clouds) --- */
+        .sky-background {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        .cloud {
+            position: absolute;
+            background: #ffffff;
+            border-radius: 100px;
+            box-shadow: 0 8px 24px rgba(255, 255, 255, 0.4);
+            opacity: 0.6;
+        }
+
+        .cloud::before, .cloud::after {
+            content: '';
+            position: absolute;
+            background: #ffffff;
+            border-radius: 50%;
+        }
+
+        /* รูปทรงของเมฆทรงมาตรฐาน */
+        .cloud-size-lg {
+            width: 200px;
+            height: 60px;
+        }
+        .cloud-size-lg::before {
+            width: 80px;
+            height: 80px;
+            top: -40px;
+            left: 30px;
+        }
+        .cloud-size-lg::after {
+            width: 100px;
+            height: 100px;
+            top: -55px;
+            right: 25px;
+        }
+
+        .cloud-size-md {
+            width: 140px;
+            height: 45px;
+            transform: scale(0.85);
+        }
+        .cloud-size-md::before {
+            width: 60px;
+            height: 60px;
+            top: -30px;
+            left: 20px;
+        }
+        .cloud-size-md::after {
+            width: 70px;
+            height: 70px;
+            top: -40px;
+            right: 15px;
+        }
+
+        /* กำหนดทิศทางการเคลื่อนไหวและเวลาของเมฆแต่ละก้อน */
+        .cloud-1 {
+            top: 10%;
+            left: -220px;
+            opacity: 0.75;
+            animation: floatLeftToRight 45s linear infinite;
+        }
+
+        .cloud-2 {
+            top: 45%;
+            left: -220px;
+            opacity: 0.5;
+            animation: floatLeftToRight 65s linear infinite;
+            animation-delay: -15s;
+        }
+
+        .cloud-3 {
+            top: 75%;
+            left: -220px;
+            opacity: 0.65;
+            animation: floatLeftToRight 55s linear infinite;
+            animation-delay: -30s;
+        }
+
+        @keyframes floatLeftToRight {
+            0% {
+                transform: translateX(-100px);
+            }
+            100% {
+                transform: translateX(calc(100vw + 300px));
+            }
+        }
+
+        /* --- กล่องข้อมูลหลัก (Container) --- */
+        .container {
+            width: 100%;
+            max-width: 600px;
+            background: rgba(255, 255, 255, 0.75);
+            backdrop-filter: blur(12px); /* เอฟเฟกต์กระจกเบลอเพื่อให้เห็นเมฆวิ่งผ่านแบบนุ่มนวล */
+            -webkit-backdrop-filter: blur(12px);
+            padding: 30px;
+            border-radius: 28px;
+            box-shadow: 0 15px 35px -5px rgba(2, 132, 199, 0.15), 0 10px 15px -6px rgba(2, 132, 199, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.6);
+            position: relative;
+            z-index: 10; /* ให้อยู่เหนือก้อนเมฆที่ลอยอยู่ด้านหลัง */
+        }
+
+        .page {
+            display: none;
+        }
+
+        .page.active {
+            display: block;
+            animation: fadeIn 0.4s ease;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        h1, h2, h3 {
+            margin-bottom: 20px;
+            color: #0c4a6e;
+            text-align: center;
+            font-weight: 700;
+        }
+
+        h1 { font-size: 1.8rem; }
+        h2 { font-size: 1.5rem; }
+
+        .form-group {
+            margin-bottom: 24px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: var(--primary-dark);
+        }
+
+        select {
+            width: 100%;
+            padding: 14px;
+            border: 2px solid rgba(203, 213, 225, 0.7);
+            border-radius: 12px;
+            font-size: 16px;
+            outline: none;
+            transition: all 0.3s;
+            background-color: rgba(255, 255, 255, 0.9);
+            color: var(--text);
+            cursor: pointer;
+        }
+
+        select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 4px var(--primary-light);
+        }
+
+        .card {
+            background: rgba(248, 250, 252, 0.85);
+            padding: 24px;
+            border-radius: 16px;
+            margin-bottom: 24px;
+            border: 1px solid var(--border);
+        }
+
+        .data-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 0;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .data-row:last-child {
+            border-bottom: none;
+        }
+
+        .data-label {
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+
+        .data-value {
+            font-weight: 600;
+        }
+
+        /* ส่วนแสดงสถิติรายชั่วโมง */
+        .hourly-section {
+            margin-top: 20px;
+        }
+        
+        .hourly-title {
+            font-size: 1rem;
+            color: var(--primary-dark);
+            margin-bottom: 12px;
+            text-align: left;
+            font-weight: 600;
+        }
+
+        .hourly-scroll {
+            display: flex;
+            gap: 12px;
+            overflow-x: auto;
+            padding-bottom: 8px;
+            scrollbar-width: thin;
+        }
+
+        .hourly-scroll::-webkit-scrollbar {
+            height: 6px;
+        }
+        .hourly-scroll::-webkit-scrollbar-thumb {
+            background-color: rgba(203, 213, 225, 0.8);
+            border-radius: 3px;
+        }
+
+        .hourly-item {
+            flex: 0 0 85px;
+            background: #fff;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 12px 8px;
+            text-align: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+        }
+
+        .hourly-time {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            margin-bottom: 6px;
+        }
+
+        .hourly-icon {
+            font-size: 1.4rem;
+            margin-bottom: 4px;
+        }
+
+        .hourly-val {
+            font-size: 0.9rem;
+            font-weight: 600;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 12px;
+            margin-top: 24px;
+        }
+
+        button {
+            flex: 1;
+            padding: 14px;
+            border: none;
+            border-radius: 12px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 8px;
+        }
+
+        button:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        .btn-primary { background-color: var(--primary); color: white; }
+        .btn-primary:hover { background-color: var(--primary-dark); }
+        .btn-success { background-color: var(--success); color: white; }
+        .btn-secondary { background-color: #64748b; color: white; }
+        .btn-secondary:hover { background-color: #475569; }
+
+        .health-advice {
+            margin-top: 20px;
+            padding: 20px;
+            border-left: 6px solid;
+            border-radius: 12px;
+            background-color: rgba(255, 255, 255, 0.95);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.02);
+        }
+        
+        .health-advice strong {
+            display: block;
+            margin-bottom: 6px;
+            color: #1e293b;
+        }
+    </style>
+</head>
+<body>
+
+<div class="sky-background">
+    <div class="cloud cloud-1 cloud-size-lg"></div>
+    <div class="cloud cloud-2 cloud-size-md"></div>
+    <div class="cloud cloud-3 cloud-size-lg"></div>
+</div>
+
+<div class="container">
+
+    <div id="page1" class="page active">
+        <h1>รายงานสภาพอากาศและ PM2.5</h1>
+        
+        <div class="form-group">
+            <label for="citySelect">📍 เลือกพื้นที่จังหวัด:</label>
+            <select id="citySelect" onchange="updateHomeData()">
+                <option value="bangkok">กรุงเทพมหานคร</option>
+                <option value="nakhonphanom">นครพนม</option>
+            </select>
+        </div>
+
+        <div class="card">
+            <h3>ข้อมูลสรุปปัจจุบัน (<span class="current-city">-</span>)</h3>
+            <div class="data-row">
+                <span class="data-label">สภาพอากาศ:</span>
+                <span id="home-weather-summary" class="data-value">-</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">ค่า PM2.5 เฉลี่ย:</span>
+                <span id="home-pm25-summary" class="data-value">-</span>
+            </div>
+        </div>
+
+        <div class="btn-group">
+            <button class="btn-primary" onclick="navigateTo('page2')">🌤️ สภาพอากาศ</button>
+            <button class="btn-success" onclick="navigateTo('page3')">🍃 ค่า PM2.5</button>
+        </div>
+    </div>
+
+    <div id="page2" class="page">
+        <h2>รายละเอียดสภาพอากาศ</h2>
+        <h3 class="current-city" style="color: var(--primary);">-</h3>
+        
+        <div class="card">
+            <div class="data-row">
+                <span class="data-label">อุณหภูมิปัจจุบัน:</span>
+                <span id="weather-temp" class="data-value">-</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">ความชื้นสัมพัทธ์:</span>
+                <span id="weather-humidity" class="data-value">-</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">ความเร็วลม:</span>
+                <span id="weather-wind" class="data-value">-</span>
+            </div>
+            <div class="data-row" style="flex-direction: column; align-items: flex-start; gap: 4px;">
+                <span class="data-label">พยากรณ์อากาศล่วงหน้า:</span>
+                <span id="weather-forecast" class="data-value" style="color: var(--primary-dark); font-weight: 500;">-</span>
+            </div>
+        </div>
+
+        <div class="hourly-section">
+            <div class="hourly-title">📊 พยากรณ์อุณหภูมิรายชั่วโมง</div>
+            <div id="weather-hourly-flow" class="hourly-scroll"></div>
+        </div>
+
+        <div class="btn-group">
+            <button class="btn-secondary" onclick="navigateTo('page1')">กลับหน้าแรก</button>
+            <button class="btn-success" onclick="navigateTo('page3')">ดู PM2.5</button>
+        </div>
+    </div>
+
+    <div id="page3" class="page">
+        <h2>รายละเอียดคุณภาพอากาศ</h2>
+        <h3 class="current-city" style="color: var(--success);">-</h3>
+
+        <div class="card">
+            <div class="data-row">
+                <span class="data-label">ปริมาณฝุ่น PM2.5:</span>
+                <span id="aqi-pm25" class="data-value" style="font-size: 1.1rem;">-</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">ดัชนีคุณภาพอากาศ (AQI):</span>
+                <span id="aqi-value" class="data-value" style="font-size: 1.1rem;">-</span>
+            </div>
+            <div class="data-row">
+                <span class="data-label">ระดับสี / สถานะ:</span>
+                <span id="aqi-status" class="data-value">-</span>
+            </div>
+        </div>
+
+        <div class="hourly-section">
+            <div class="hourly-title">📊 แนวโน้มฝุ่น PM2.5 รายชั่วโมง (µg/m³)</div>
+            <div id="pm25-hourly-flow" class="hourly-scroll"></div>
+        </div>
+
+        <div id="health-advice-box" class="health-advice">
+            <strong>📋 คำแนะนำด้านสุขภาพ:</strong>
+            <p id="aqi-advice" style="font-size: 0.95rem; color: #334155;">-</p>
+        </div>
+
+        <div class="btn-group">
+            <button class="btn-secondary" onclick="navigateTo('page1')">🏠 กลับหน้าแรก</button>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    const mockDatabase = {
+        bangkok: {
+            name: "กรุงเทพมหานคร",
+            weather: {
+                summary: "ฝนตกเล็กน้อย 🌧️",
+                temp: "29°C",
+                humidity: "78%",
+                wind: "12 กม./ชม.",
+                forecast: "วันพรุ่งนี้มีเมฆมาก และอาจมีฝนฟ้าคะนองในช่วงบ่ายถึงค่ำ",
+                hourly: [
+                    { time: "12:00", icon: "🌧️", val: "29°C" },
+                    { time: "13:00", icon: "🌧️", val: "28°C" },
+                    { time: "14:00", icon: "🌦️", val: "29°C" },
+                    { time: "15:00", icon: "☁️", val: "30°C" },
+                    { time: "16:00", icon: "☁️", val: "30°C" },
+                    { time: "17:00", icon: "☀️", val: "31°C" },
+                    { time: "18:00", icon: "🌙", val: "29°C" }
+                ]
+            },
+            airQuality: {
+                pm25: "38 µg/m³",
+                aqi: 105,
+                status: "ปานกลาง (เริ่มมีผลต่อกลุ่มเสี่ยง)",
+                color: "var(--warning)",
+                advice: "ผู้ที่อยู่ในกลุ่มเสี่ยง (เด็ก คนชรา ผู้ป่วยทางเดินหายใจ) ควรลดระยะเวลาทำกิจกรรมกลางแจ้ง และสวมหน้ากากอนามัยเมื่อจำเป็น",
+                hourly: [
+                    { time: "12:00", icon: "😷", val: "35" },
+                    { time: "13:00", icon: "😷", val: "36" },
+                    { time: "14:00", icon: "😷", val: "38" },
+                    { time: "15:00", icon: "😷", val: "40" },
+                    { time: "16:00", icon: "😷", val: "39" },
+                    { time: "17:00", icon: "😷", val: "37" },
+                    { time: "18:00", icon: "😷", val: "35" }
+                ]
+            }
+        },
+        nakhonphanom: {
+            name: "นครพนม",
+            weather: {
+                summary: "อากาศแจ่มใส ☀️",
+                temp: "32°C",
+                humidity: "55%",
+                wind: "8 กม./ชม.",
+                forecast: "ตลอดทั้งสัปดาห์นี้ความกดอากาศต่ำลดลง ท้องฟ้าเปิด อากาศเย็นสบายตอนเช้า",
+                hourly: [
+                    { time: "12:00", icon: "☀️", val: "32°C" },
+                    { time: "13:00", icon: "☀️", val: "33°C" },
+                    { time: "14:00", icon: "☀️", val: "33°C" },
+                    { time: "15:00", icon: "🌤️", val: "32°C" },
+                    { time: "16:00", icon: "🌤️", val: "31°C" },
+                    { time: "17:00", icon: "🌅", val: "29°C" },
+                    { time: "18:00", icon: "🌙", val: "26°C" }
+                ]
+            },
+            airQuality: {
+                pm25: "15 µg/m³",
+                aqi: 35,
+                status: "ดีมาก 👍",
+                color: "var(--success)",
+                advice: "คุณภาพอากาศอยู่ในเกณฑ์ดีมาก เหมาะสำหรับกิจกรรมกลางแจ้ง ออกกำลังกาย และการท่องเที่ยวพักผ่อนได้อย่างเต็มที่",
+                hourly: [
+                    { time: "12:00", icon: "🍃", val: "14" },
+                    { time: "13:00", icon: "🍃", val: "15" },
+                    { time: "14:00", icon: "🍃", val: "15" },
+                    { time: "15:00", icon: "🍃", val: "16" },
+                    { time: "16:00", icon: "🍃", val: "14" },
+                    { time: "17:00", icon: "🍃", val: "13" },
+                    { time: "18:00", icon: "🍃", val: "12" }
+                ]
+            }
+        }
+    };
+
+    function navigateTo(pageId) {
+        document.querySelectorAll('.page').forEach(page => {
+            page.classList.remove('active');
+        });
+        document.getElementById(pageId).classList.add('active');
+        fetchAndRenderData();
+    }
+
+    function fetchAndRenderData() {
+        const selectedCity = document.getElementById('citySelect').value;
+        const data = mockDatabase[selectedCity];
+
+        document.querySelectorAll('.current-city').forEach(el => {
+            el.innerText = data.name;
+        });
+
+        // 1. หน้าแรก
+        document.getElementById('home-weather-summary').innerText = data.weather.summary;
+        document.getElementById('home-pm25-summary').innerText = data.airQuality.pm25;
+
+        // 2. หน้า Weather
+        document.getElementById('weather-temp').innerText = data.weather.temp;
+        document.getElementById('weather-humidity').innerText = data.weather.humidity;
+        document.getElementById('weather-wind').innerText = data.weather.wind;
+        document.getElementById('weather-forecast').innerText = data.weather.forecast;
+
+        const weatherHourlyContainer = document.getElementById('weather-hourly-flow');
+        weatherHourlyContainer.innerHTML = '';
+        data.weather.hourly.forEach(item => {
+            weatherHourlyContainer.innerHTML += `
+                <div class="hourly-item">
+                    <div class="hourly-time">${item.time}</div>
+                    <div class="hourly-icon">${item.icon}</div>
+                    <div class="hourly-val">${item.val}</div>
+                </div>
+            `;
+        });
+
+        // 3. หน้า Air Quality
+        document.getElementById('aqi-pm25').innerText = data.airQuality.pm25;
+        document.getElementById('aqi-value').innerText = data.airQuality.aqi;
+        
+        const statusEl = document.getElementById('aqi-status');
+        statusEl.innerText = data.airQuality.status;
+        statusEl.style.color = data.airQuality.color;
+
+        const pm25HourlyContainer = document.getElementById('pm25-hourly-flow');
+        pm25HourlyContainer.innerHTML = '';
+        data.airQuality.hourly.forEach(item => {
+            pm25HourlyContainer.innerHTML += `
+                <div class="hourly-item">
+                    <div class="hourly-time">${item.time}</div>
+                    <div class="hourly-icon">${item.icon}</div>
+                    <div class="hourly-val" style="color:${data.airQuality.color}">${item.val}</div>
+                </div>
+            `;
+        });
+
+        const adviceBox = document.getElementById('health-advice-box');
+        adviceBox.style.borderColor = data.airQuality.color;
+        adviceBox.style.backgroundColor = data.airQuality.color + '15';
+        document.getElementById('aqi-advice').innerText = data.airQuality.advice;
+    }
+
+    function updateHomeData() {
+        fetchAndRenderData();
+    }
+    
+    updateHomeData();
+</script>
+
+</body>
+</html>
